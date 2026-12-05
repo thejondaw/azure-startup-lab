@@ -113,5 +113,6 @@ module "monitoring" {
   database_id                = module.database.id
   site_url                   = "https://${module.vm.fqdn}/"
   availability_test          = var.availability_test
+  availability_region        = var.monitoring_location
   tags                       = local.tags
 }

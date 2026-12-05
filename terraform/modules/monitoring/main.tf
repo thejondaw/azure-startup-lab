@@ -94,7 +94,7 @@ resource "azurerm_application_insights" "main" {
   count = var.availability_test ? 1 : 0
 
   name                = "appi-${var.name}"
-  location            = var.location
+  location            = var.availability_region
   resource_group_name = var.resource_group_name
   workspace_id        = var.log_analytics_workspace_id
   application_type    = "web"
@@ -105,7 +105,7 @@ resource "azurerm_application_insights_standard_web_test" "site" {
   count = var.availability_test ? 1 : 0
 
   name                    = "webtest-${var.name}"
-  location                = var.location
+  location                = var.availability_region # Same as Application Insights
   resource_group_name     = var.resource_group_name
   application_insights_id = azurerm_application_insights.main[0].id
   geo_locations           = [var.availability_location]

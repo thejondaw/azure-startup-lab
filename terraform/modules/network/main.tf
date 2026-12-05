@@ -153,6 +153,12 @@ resource "azurerm_private_dns_zone_virtual_network_link" "postgres" {
   private_dns_zone_id = azurerm_private_dns_zone.postgres.id
   virtual_network_id  = azurerm_virtual_network.main.id
   tags                = var.tags
+
+  # VNet must be "Succeeded" - subnets & NSG associations update it
+  depends_on = [
+    azurerm_subnet_network_security_group_association.app,
+    azurerm_subnet_network_security_group_association.database,
+  ]
 }
 
 # Developer SKU: free, NO public IP, NO AzureBastionSubnet. Portal ONLY
@@ -165,4 +171,10 @@ resource "azurerm_bastion_host" "main" {
   sku                 = "Developer"
   virtual_network_id  = azurerm_virtual_network.main.id
   tags                = var.tags
+
+  # VNet must be "Succeeded" - subnets & NSG associations update it
+  depends_on = [
+    azurerm_subnet_network_security_group_association.app,
+    azurerm_subnet_network_security_group_association.database,
+  ]
 }

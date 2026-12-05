@@ -43,6 +43,12 @@ variable "bastion_enabled" {
   default     = true
 }
 
+variable "monitoring_location" {
+  description = "Application Insights region - MUST be in global allowed_locations"
+  type        = string
+  default     = "westus2"
+}
+
 variable "availability_test" {
   description = "External site probe (~$1.5/month)"
   type        = bool

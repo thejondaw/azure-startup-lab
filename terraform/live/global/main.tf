@@ -178,10 +178,10 @@ resource "azurerm_subscription_policy_assignment" "allowed_locations" {
   display_name         = "Allowed locations"
   subscription_id      = local.subscription_scope
   policy_definition_id = data.azurerm_policy_definition.allowed_locations.id
-  parameters           = jsonencode({ listOfAllowedLocations = { value = [var.location] } })
+  parameters           = jsonencode({ listOfAllowedLocations = { value = distinct([var.location, var.monitoring_location]) } })
 
   non_compliance_message {
-    content = "Only ${var.location} is allowed (single-region startup)."
+    content = "Only ${var.location} (+ ${var.monitoring_location} for Application Insights) is allowed."
   }
 }
 

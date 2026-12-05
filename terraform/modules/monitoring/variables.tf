@@ -44,6 +44,11 @@ variable "availability_test" {
   default     = true
 }
 
+variable "availability_region" {
+  description = "Azure region for Application Insights - NOT in every region (westcentralus lacks it)"
+  type        = string
+}
+
 variable "availability_location" {
   description = "Probe location ID (us-ca-sjc-azr = West US)"
   type        = string

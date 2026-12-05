@@ -8,6 +8,12 @@ variable "location" {
   type        = string
 }
 
+variable "monitoring_location" {
+  description = "Extra allowed region - Application Insights (NOT in every region)"
+  type        = string
+  default     = "westus2"
+}
+
 variable "github_oidc_subject_prefix" {
   description = "GitHub OIDC subject prefix: repo:<owner>/<repo> (or immutable form)"
   type        = string

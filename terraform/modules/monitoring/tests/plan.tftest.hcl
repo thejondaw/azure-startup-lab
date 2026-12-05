@@ -5,7 +5,8 @@ mock_provider "azurerm" {}
 variables {
   name                       = "startup-test"
   resource_group_name        = "rg-test"
-  location                   = "westus"
+  location                   = "westcentralus"
+  availability_region        = "westus2"
   action_group_id            = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.Insights/actionGroups/ag"
   log_analytics_workspace_id = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/log"
   vm_id                      = "/subscriptions/0/resourceGroups/rg-test/providers/Microsoft.Compute/virtualMachines/vm"
