@@ -46,7 +46,7 @@ variable "bastion_enabled" {
 variable "monitoring_location" {
   description = "Application Insights region - MUST be in global allowed_locations"
   type        = string
-  default     = "westus2"
+  default     = "centralus"
 }
 
 variable "availability_test" {

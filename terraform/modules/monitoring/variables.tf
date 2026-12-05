@@ -50,9 +50,9 @@ variable "availability_region" {
 }
 
 variable "availability_location" {
-  description = "Probe location ID (us-ca-sjc-azr = West US)"
+  description = "Probe location ID (us-il-ch1-azr = Chicago)"
   type        = string
-  default     = "us-ca-sjc-azr"
+  default     = "us-il-ch1-azr"
 }
 
 variable "tags" {

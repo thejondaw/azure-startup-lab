@@ -11,7 +11,7 @@ variable "location" {
 variable "monitoring_location" {
   description = "Extra allowed region - Application Insights (NOT in every region)"
   type        = string
-  default     = "westus2"
+  default     = "centralus"
 }
 
 variable "github_oidc_subject_prefix" {

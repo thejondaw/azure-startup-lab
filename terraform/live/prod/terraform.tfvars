@@ -4,4 +4,4 @@ vm_size             = "Standard_B1s" # Basv2 quota = 0 on new subscriptions
 db_password_version = 1
 bastion_enabled     = true
 availability_test   = true
-monitoring_location = "westus2" # Application Insights - NOT in every region
+monitoring_location = "centralus" # Application Insights - MUST match global monitoring_location

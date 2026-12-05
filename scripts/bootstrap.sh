@@ -36,7 +36,9 @@ echo "Registered (may take minutes in background)"
 
 step "Terraform state storage"
 account="sttfstate$(printf '%s' "$subscription" | sha1sum | cut -c1-12)"
-az group create -n "$STATE_RG" -l "$LOCATION" --tags project=azure-startup-lab managed-by=bootstrap -o none
+# Exists = keep its region (state is region-independent)
+az group show -n "$STATE_RG" -o none 2> /dev/null \
+  || az group create -n "$STATE_RG" -l "$LOCATION" --tags project=azure-startup-lab managed-by=bootstrap -o none
 if ! az storage account show -n "$account" -g "$STATE_RG" -o none 2> /dev/null; then
   az storage account create -n "$account" -g "$STATE_RG" -l "$LOCATION" --sku Standard_LRS --kind StorageV2 \
     --min-tls-version TLS1_2 --https-only true --allow-blob-public-access false \

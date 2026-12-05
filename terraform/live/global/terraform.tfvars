@@ -1,4 +1,4 @@
 # Subscription, OIDC subject, state account, email - from make bootstrap (TF_VAR_*), NOT in Git
-location            = "westcentralus"
-monitoring_location = "westus2" # Application Insights - NOT in westcentralus
+location            = "centralus"
+monitoring_location = "centralus" # Application Insights - set other region if missing in location
 monthly_budget      = 10
