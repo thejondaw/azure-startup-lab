@@ -6,6 +6,11 @@ on:
     branches: [main]
     paths: [VERSION]
   workflow_dispatch: # Retry failed release
+    inputs:
+      rc_sha:
+        description: Release candidate commit (7 chars) - ONLY if main HEAD is NOT a merge commit
+        type: string
+        default: ""
 
 concurrency:
   group: release
@@ -34,6 +39,7 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
+          RC_INPUT: ${{ inputs.rc_sha }}
         run: |
           version=$(cat VERSION)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION '$version' is not SemVer"; exit 1; }
@@ -42,8 +48,10 @@ jobs:
             echo "::notice::Release v$version already exists"
             echo "exists=true" >> "$GITHUB_OUTPUT"
           fi
-          # 2nd parent of merge commit = release candidate
-          echo "rc_sha=$(git rev-parse --short=7 HEAD^2 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+          # 2nd parent of merge commit = release candidate. Input overrides (squash-merged release)
+          rc_sha="${RC_INPUT:-$(git rev-parse --short=7 HEAD^2 2>/dev/null || true)}"
+          [[ -z "$rc_sha" || "$rc_sha" =~ ^[0-9a-f]{7}$ ]] || { echo "::error::rc_sha '$rc_sha' is not 7 hex chars"; exit 1; }
+          echo "rc_sha=$rc_sha" >> "$GITHUB_OUTPUT"
 
       - name: Login to GHCR
         if: steps.version.outputs.exists != 'true'
@@ -60,7 +68,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           RC_SHA: ${{ steps.version.outputs.rc_sha }}
         run: |
-          [ -n "$RC_SHA" ] || { echo "::error::HEAD is not a merge commit - merge release PR with 'Create a merge commit'"; exit 1; }
+          [ -n "$RC_SHA" ] || { echo "::error::HEAD is not a merge commit - merge release PR with 'Create a merge commit' or run with rc_sha"; exit 1; }
           for app in api web; do
             repo="ghcr.io/${GITHUB_REPOSITORY,,}/$app"
             docker buildx imagetools create --tag "$repo:$VERSION" "$repo:$VERSION-rc.$RC_SHA"
