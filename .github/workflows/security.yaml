@@ -1,0 +1,18 @@
+# Weekly - new CVEs & rules appear without code changes
+name: Security
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Monday 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    name: Security
+    uses: ./.github/workflows/_security.yaml
+    permissions:
+      contents: read
+      security-events: write

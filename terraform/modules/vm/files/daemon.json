@@ -1,0 +1,10 @@
+{
+  "log-driver": "syslog",
+  "log-opts": {
+    "syslog-facility": "local0",
+    "tag": "{{.Name}}"
+  },
+  "live-restore": true,
+  "no-new-privileges": true,
+  "userland-proxy": false
+}

@@ -1,0 +1,9 @@
+# Trivy accepted findings - same decisions as .checkov.yaml (ADR-0007, ADR-0008)
+
+misconfigurations:
+  - id: AZU-0021
+    paths: ["terraform/modules/database/main.tf"]
+    statement: False positive - connection_throttle.enable = on via azurerm_postgresql_flexible_server_configuration
+  - id: AZU-0026
+    paths: ["terraform/modules/database/main.tf"]
+    statement: False positive - ssl_min_protocol_version = TLSv1.2 via azurerm_postgresql_flexible_server_configuration

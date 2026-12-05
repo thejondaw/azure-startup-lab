@@ -1,0 +1,221 @@
+# Repo security. Platform code blocks, app code (apps/) report ONLY (ADR-0002)
+# Accepted findings: .gitleaksignore, .checkov.yaml, .trivyignore.yaml - each with reason
+name: Security
+
+on:
+  workflow_call:
+    inputs:
+      iac:
+        description: Checkov & Trivy config (Terraform, Dockerfiles, Compose)
+        type: boolean
+        default: true
+      dockerfile:
+        description: hadolint
+        type: boolean
+        default: true
+      workflows:
+        description: actionlint, zizmor & shellcheck
+        type: boolean
+        default: true
+      sast:
+        description: Semgrep (application code)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  # renovate: datasource=github-releases depName=gitleaks/gitleaks
+  GITLEAKS_VERSION: 8.30.1
+  # renovate: datasource=pypi depName=checkov
+  CHECKOV_VERSION: 3.4.11
+  # renovate: datasource=github-releases depName=hadolint/hadolint
+  HADOLINT_VERSION: v2.15.1
+  # renovate: datasource=github-releases depName=rhysd/actionlint
+  ACTIONLINT_VERSION: 1.7.12
+  # renovate: datasource=pypi depName=zizmor
+  ZIZMOR_VERSION: 1.33.1
+  # renovate: datasource=pypi depName=semgrep
+  SEMGREP_VERSION: 1.187.0
+
+jobs:
+  gitleaks:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # WHOLE history - deleted secret is still leaked
+          persist-credentials: false
+
+      - name: Install gitleaks
+        uses: ./.github/actions/install-tool
+        with:
+          binary: gitleaks
+          url: https://github.com/gitleaks/gitleaks/releases/download/v${{ env.GITLEAKS_VERSION }}/gitleaks_${{ env.GITLEAKS_VERSION }}_linux_x64.tar.gz
+          checksums-url: https://github.com/gitleaks/gitleaks/releases/download/v${{ env.GITLEAKS_VERSION }}/gitleaks_${{ env.GITLEAKS_VERSION }}_checksums.txt
+
+      - name: Scan git history
+        run: gitleaks git --redact --verbose --exit-code 1 .
+
+  trivy-secrets:
+    name: Secrets (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan files
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret
+          exit-code: "1"
+
+  checkov:
+    name: IaC (Checkov)
+    if: inputs.iac
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # SARIF -> code scanning
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Checkov
+        run: pipx install "checkov==$CHECKOV_VERSION"
+
+      - name: Scan
+        run: checkov --config-file .checkov.yaml --output cli --output sarif # SARIF -> results.sarif
+
+      - name: Upload to code scanning
+        if: always() && hashFiles('results.sarif') != '' && github.event.pull_request.head.repo.fork != true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: results.sarif
+          category: checkov
+
+  trivy-config:
+    name: IaC (Trivy)
+    if: inputs.iac
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: CRITICAL,HIGH,MEDIUM
+          trivyignores: .trivyignore.yaml
+          exit-code: "1"
+
+      - name: SARIF report
+        if: always() && github.event.pull_request.head.repo.fork != true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: CRITICAL,HIGH,MEDIUM
+          trivyignores: .trivyignore.yaml
+          format: sarif
+          output: trivy-config.sarif
+          exit-code: "0"
+          skip-setup-trivy: true
+
+      - name: Upload to code scanning
+        if: always() && hashFiles('trivy-config.sarif') != '' && github.event.pull_request.head.repo.fork != true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+  hadolint:
+    name: Dockerfile (hadolint)
+    if: inputs.dockerfile
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install hadolint
+        uses: ./.github/actions/install-tool
+        with:
+          binary: hadolint
+          url: https://github.com/hadolint/hadolint/releases/download/${{ env.HADOLINT_VERSION }}/hadolint-linux-x86_64
+          checksums-url: https://github.com/hadolint/hadolint/releases/download/${{ env.HADOLINT_VERSION }}/checksums.sha256
+
+      - name: Lint Dockerfiles
+        run: hadolint apps/*/Dockerfile
+
+  workflows:
+    name: Pipeline & scripts (actionlint, zizmor, shellcheck)
+    if: inputs.workflows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install actionlint
+        uses: ./.github/actions/install-tool
+        with:
+          binary: actionlint
+          url: https://github.com/rhysd/actionlint/releases/download/v${{ env.ACTIONLINT_VERSION }}/actionlint_${{ env.ACTIONLINT_VERSION }}_linux_amd64.tar.gz
+          checksums-url: https://github.com/rhysd/actionlint/releases/download/v${{ env.ACTIONLINT_VERSION }}/actionlint_${{ env.ACTIONLINT_VERSION }}_checksums.txt
+
+      - name: actionlint
+        run: actionlint -color
+
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }} # Online audits: vulnerable & impostor actions
+        run: pipx run "zizmor==$ZIZMOR_VERSION" --min-severity medium --format github .github/workflows
+
+      - name: shellcheck
+        run: shellcheck scripts/*.sh deploy/*.sh terraform/modules/vm/files/*.sh
+
+  semgrep:
+    name: SAST (Semgrep)
+    if: inputs.sast
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan application code
+        run: |
+          pipx run "semgrep==$SEMGREP_VERSION" scan --metrics=off \
+            --config p/javascript --config p/nodejsscan --config p/expressjs --config p/owasp-top-ten \
+            --exclude node_modules --exclude tests \
+            --sarif-output semgrep.sarif --text apps
+
+      - name: Upload to code scanning
+        if: always() && hashFiles('semgrep.sarif') != '' && github.event.pull_request.head.repo.fork != true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep

@@ -1,0 +1,4 @@
+# hadolint - Dockerfile linter
+failure-threshold: warning
+ignored:
+  - DL3018 # Pin apk versions - Alpine drops old ones. Base image pinned by digest instead

@@ -1,0 +1,42 @@
+# Download binary from GitHub release, verify checksum, add to PATH
+name: Install tool
+description: Download, verify & install release binary
+
+inputs:
+  url:
+    description: Archive (.tar.gz) or binary URL
+    required: true
+  binary:
+    description: Binary name
+    required: true
+  checksums-url:
+    description: Release checksums file
+    default: ""
+  sha256:
+    description: Pinned hash - for releases WITHOUT checksums file
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install ${{ inputs.binary }}
+      shell: bash
+      env:
+        URL: ${{ inputs.url }}
+        BINARY: ${{ inputs.binary }}
+        CHECKSUMS_URL: ${{ inputs.checksums-url }}
+        SHA256: ${{ inputs.sha256 }}
+      run: | # zizmor: ignore[github-env] - RUNNER_TEMP is runner-controlled
+        cd "$RUNNER_TEMP"
+        file="${URL##*/}"
+        curl -sSfLO "$URL"
+        if [ -n "$SHA256" ]; then
+          echo "$SHA256  $file" | sha256sum -c -
+        elif [ -n "$CHECKSUMS_URL" ]; then
+          curl -sSfL "$CHECKSUMS_URL" | sed 's/\*//' | grep " $file$" | sha256sum -c -
+        fi
+        case "$file" in
+          *.tar.gz) tar -xzf "$file" "$BINARY" ;;
+          *)        install -m 755 "$file" "$BINARY" ;;
+        esac
+        echo "$RUNNER_TEMP" >> "$GITHUB_PATH"

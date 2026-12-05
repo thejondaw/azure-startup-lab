@@ -1,0 +1,57 @@
+#cloud-config
+# VM base: Docker, auditd, swap, secrets service. NO app here - scripts/deploy.sh puts it
+package_update: true
+package_upgrade: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - jq
+  - auditd
+  - audispd-plugins
+
+swap:
+  filename: /swapfile
+  size: 1G # 1 GB RAM VM
+
+write_files:
+  - path: /etc/startup/app.env
+    permissions: "0644"
+    content: |
+      # Non-secret config from Terraform. Password - Key Vault ONLY
+      KEY_VAULT_URI=${key_vault_uri}
+      IDENTITY_CLIENT_ID=${identity_client_id}
+      SITE_ADDRESS=${site_address}
+      DBHOST=${db_host}
+      DB=${db_name}
+      DBUSER=${db_user}
+  - path: /usr/local/sbin/app-secrets
+    permissions: "0755"
+    content: |
+      ${indent(6, app_secrets)}
+  - path: /etc/systemd/system/app-secrets.service
+    content: |
+      ${indent(6, app_secrets_service)}
+  - path: /etc/ssh/sshd_config.d/10-hardening.conf
+    content: |
+      ${indent(6, sshd_hardening)}
+  # Deferred - after packages, NOT overwritten by them
+  - path: /etc/docker/daemon.json
+    defer: true
+    content: |
+      ${indent(6, docker_daemon)}
+  - path: /etc/audit/rules.d/startup.rules
+    defer: true
+    content: |
+      ${indent(6, audit_rules)}
+  - path: /etc/audit/plugins.d/syslog.conf
+    defer: true
+    content: |
+      ${indent(6, audit_syslog)}
+
+runcmd:
+  - systemctl daemon-reload
+  - systemctl enable --now app-secrets.service || true
+  - systemctl restart docker
+  - augenrules --load
+  - service auditd restart
+  - systemctl reload ssh

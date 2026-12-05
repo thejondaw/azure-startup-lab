@@ -1,0 +1,44 @@
+# Deploy image tag to prod VM: az vm run-command over OIDC. NO SSH, NO open ports
+# Started by Release workflow (new version) or manually (rollback = older tag)
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag (empty = VERSION from branch). Rollback = older version
+        type: string
+        default: ""
+
+concurrency:
+  group: infrastructure-prod # NEVER parallel with apply/destroy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write # OIDC -> Azure
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy
+        env:
+          TAG: ${{ inputs.tag }}
+        run: scripts/deploy.sh "${TAG:-$(cat VERSION)}"

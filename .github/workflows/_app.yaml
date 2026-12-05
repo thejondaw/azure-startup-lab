@@ -1,0 +1,312 @@
+# App pipeline: lint -> test -> build -> scan -> SBOM -> smoke -> publish -> attest
+# Tags: develop dev-<sha>, release/hotfix <version>-rc.<sha>, main <version> (promoted, NOT rebuilt). PRs NOT published
+name: App
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: Application directory in apps/ (api, web)
+        type: string
+        required: true
+      port:
+        description: Port the application listens on (smoke test)
+        type: number
+        required: true
+      strict:
+        description: Lint errors, fixable CRITICAL vulnerabilities & failed smoke test block the pipeline
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  lint-test:
+    name: Lint & test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/${{ inputs.app }}
+    # Empty image = NOT started (ONLY api needs database)
+    services:
+      postgres:
+        image: ${{ inputs.app == 'api' && 'postgres:17-alpine' || '' }}
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app # CI only, container lives for this job
+          POSTGRES_DB: devopsdb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U app -d devopsdb"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/${{ inputs.app }}/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: ESLint
+        id: lint
+        continue-on-error: ${{ !inputs.strict }}
+        run: npm run lint
+
+      - name: Prettier
+        id: format
+        continue-on-error: ${{ !inputs.strict }}
+        run: npm run format:check
+
+      - name: npm audit
+        id: audit
+        continue-on-error: ${{ !inputs.strict }}
+        run: |
+          npm audit --audit-level=critical --omit=dev || status=$?
+          npm audit --json --omit=dev > npm-audit.json || true
+          jq -r '.metadata.vulnerabilities | "**npm audit** (production dependencies): critical \(.critical) · high \(.high) · moderate \(.moderate) · low \(.low)"' npm-audit.json >> "$GITHUB_STEP_SUMMARY"
+          exit "${status:-0}"
+
+      # ALWAYS blocks: known bugs are test.failing, red = NEW problem
+      - name: Unit tests
+        id: unit
+        run: npm run test:coverage -- --ci
+        env:
+          JEST_JUNIT_OUTPUT_NAME: junit-unit.xml
+
+      - name: Integration tests
+        id: integration
+        if: inputs.app == 'api'
+        run: npm run test:integration -- --ci
+        env:
+          JEST_JUNIT_OUTPUT_NAME: junit-integration.xml
+          DBHOST: localhost
+          DBPORT: "5432"
+          DB: devopsdb
+          DBUSER: app
+          DBPASS: app
+
+      - name: Upload test & coverage reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.app }}
+          path: |
+            apps/${{ inputs.app }}/reports/
+            apps/${{ inputs.app }}/coverage/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Summary
+        if: always()
+        env:
+          APP: ${{ inputs.app }}
+          LINT: ${{ steps.lint.outcome }}
+          FORMAT: ${{ steps.format.outcome }}
+          AUDIT: ${{ steps.audit.outcome }}
+          UNIT: ${{ steps.unit.outcome }}
+          INTEGRATION: ${{ steps.integration.outcome }}
+        run: |
+          icon() { case "$1" in success) echo "✅" ;; skipped|"") echo "➖" ;; *) echo "❌" ;; esac; }
+          count() { [ -f "reports/$1" ] && sed -nE '0,/<testsuites/s/.*<testsuites[^>]* tests="([0-9]+)".*/\1 tests/p' "reports/$1"; }
+          {
+            echo "### \`$APP\` - lint & test"
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            echo "| ESLint | $(icon "$LINT") $LINT |"
+            echo "| Prettier | $(icon "$FORMAT") $FORMAT |"
+            echo "| npm audit (critical) | $(icon "$AUDIT") $AUDIT |"
+            echo "| Unit tests | $(icon "$UNIT") $UNIT $(count junit-unit.xml) |"
+            echo "| Integration tests | $(icon "$INTEGRATION") ${INTEGRATION:-skipped} $(count junit-integration.xml) |"
+            if [ -f coverage/coverage-summary.json ]; then
+              echo
+              echo "**Coverage:** $(jq -r '.total | "lines \(.lines.pct)% · statements \(.statements.pct)% · branches \(.branches.pct)% · functions \(.functions.pct)%"' coverage/coverage-summary.json)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          for check in "ESLint:$LINT" "Prettier:$FORMAT" "npm audit:$AUDIT"; do
+            [ "${check#*:}" = failure ] && echo "::warning title=$APP::${check%%:*} found problems (non-blocking, strict=false)"
+          done
+          true
+
+  build:
+    name: Build, scan & publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Sigstore (attestations)
+      packages: write # Push to GitHub Container Registry
+      attestations: write # Build provenance & SBOM attestations
+      security-events: write # Trivy SARIF -> code scanning
+    env:
+      APP: ${{ inputs.app }}
+      PORT: ${{ inputs.port }}
+      IMAGE: azure-startup-lab/${{ inputs.app }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: apps/${{ inputs.app }}
+          load: true
+          tags: ${{ env.IMAGE }}:ci
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.description=azure-startup-lab ${{ inputs.app }}
+            org.opencontainers.image.licenses=MIT
+          cache-from: type=gha,scope=${{ inputs.app }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.app }}
+
+      - name: Trivy - vulnerability report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:ci
+          severity: CRITICAL,HIGH,MEDIUM
+          format: table
+          output: trivy.txt
+          exit-code: "0"
+
+      - name: Trivy - add report to summary
+        if: always()
+        run: |
+          [ -f trivy.txt ] || exit 0
+          cat trivy.txt
+          {
+            echo "### \`$APP\` - image vulnerabilities"
+            echo "<details><summary>Trivy report</summary>"
+            echo
+            echo '```'
+            head -c 900000 trivy.txt
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Trivy - SARIF for code scanning
+        if: github.event.pull_request.head.repo.fork != true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:ci
+          severity: CRITICAL,HIGH
+          format: sarif
+          output: trivy-image.sarif
+          limit-severities-for-sarif: true
+          exit-code: "0"
+          skip-setup-trivy: true
+
+      - name: Upload to code scanning
+        if: always() && hashFiles('trivy-image.sarif') != '' && github.event.pull_request.head.repo.fork != true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image-${{ inputs.app }}
+
+      - name: Trivy - gate
+        if: inputs.strict
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:ci
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          skip-setup-trivy: true
+
+      # Answers "are we affected by CVE-X?" without rescan
+      - name: SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}:ci
+          format: cyclonedx-json
+          output-file: sbom-${{ inputs.app }}.cdx.json
+          artifact-name: sbom-${{ inputs.app }}.cdx.json
+          upload-release-assets: false
+
+      # Any HTTP code is OK - NO database here. MUST stop on SIGTERM
+      - name: Smoke test
+        continue-on-error: ${{ !inputs.strict }}
+        run: |
+          docker run -d --name "$APP" -p "$PORT:$PORT" "$IMAGE:ci"
+          code=000
+          for _ in $(seq 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$PORT/" || true)
+            [ "$code" != 000 ] && break
+            sleep 1
+          done
+          docker logs "$APP"
+          [ "$code" != 000 ] || { echo "::error title=$APP::Container doesn't answer on port $PORT"; exit 1; }
+          echo "Container answers: HTTP $code"
+
+          start=$(date +%s)
+          docker stop -t 10 "$APP" > /dev/null
+          took=$(( $(date +%s) - start ))
+          [ "$took" -lt 10 ] || { echo "::error title=$APP::Container ignores SIGTERM (killed after ${took}s)"; exit 1; }
+          echo "Stopped gracefully in ${took}s"
+
+      - name: Image tag
+        id: tag
+        if: github.event_name == 'push'
+        run: |
+          sha="${GITHUB_SHA::7}"
+          case "$GITHUB_REF" in
+            refs/heads/develop)                         tag="dev-$sha" ;;
+            refs/heads/release/*|refs/heads/hotfix/*)   tag="$(cat VERSION)-rc.$sha" ;;
+            *)                                          tag="" ;;
+          esac
+          echo "tag=$tag" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Login to GHCR
+        if: steps.tag.outputs.tag != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Push to GHCR
+        id: ghcr
+        if: steps.tag.outputs.tag != ''
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}/$APP"
+          docker tag "$IMAGE:ci" "$repo:$TAG"
+          docker push "$repo:$TAG"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$repo:$TAG" | cut -d@ -f2)
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "### \`$APP\` - published \`$repo:$TAG\` (\`$digest\`)" >> "$GITHUB_STEP_SUMMARY"
+
+      # Verify: gh attestation verify oci://<image> --repo <owner>/azure-startup-lab
+      - name: Attest build provenance
+        if: steps.tag.outputs.tag != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.ghcr.outputs.repo }}
+          subject-digest: ${{ steps.ghcr.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attest SBOM
+        if: steps.tag.outputs.tag != ''
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ steps.ghcr.outputs.repo }}
+          subject-digest: ${{ steps.ghcr.outputs.digest }}
+          sbom-path: sbom-${{ inputs.app }}.cdx.json
+          push-to-registry: true

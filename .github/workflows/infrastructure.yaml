@@ -1,0 +1,137 @@
+# Infrastructure: plan | apply | destroy | stop | start prod. Manual ONLY, approval via Environment "prod"
+# apply also deploys current VERSION. Nightly destroy - forgotten VM doesn't cost. Off: variable NIGHTLY_DESTROY=false
+# "global" layer NOT here - make bootstrap (CI identity & its rights live there)
+name: Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Action
+        type: choice
+        options: [plan, apply, destroy, stop, start]
+        default: plan
+  schedule:
+    - cron: "0 8 * * *" # 08:00 UTC = night in US
+
+concurrency:
+  group: infrastructure-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # renovate: datasource=github-releases depName=hashicorp/terraform
+  TF_VERSION: 1.15.3
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  # Terraform -> Azure via GitHub OIDC. NO client secret
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_admin_ssh_public_key: ${{ vars.ADMIN_SSH_PUBLIC_KEY }}
+  TF_STATE_STORAGE_ACCOUNT: ${{ vars.TF_STATE_STORAGE_ACCOUNT }}
+
+jobs:
+  infrastructure:
+    name: ${{ inputs.action }} prod
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write # OIDC -> Azure
+    env:
+      ACTION: ${{ inputs.action }}
+    steps:
+      - name: Check configuration
+        if: vars.AZURE_CLIENT_ID == '' || vars.TF_STATE_STORAGE_ACCOUNT == ''
+        run: |
+          echo "::error::No AZURE_CLIENT_ID / TF_STATE_STORAGE_ACCOUNT - make bootstrap"
+          exit 1
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: ${{ inputs.action }}
+        run: scripts/infrastructure.sh "$ACTION"
+
+      - name: Deploy
+        if: inputs.action == 'apply' || inputs.action == 'start'
+        run: scripts/deploy.sh "$(cat VERSION)"
+
+      - name: Access summary
+        if: inputs.action == 'apply'
+        run: |
+          out() { terraform -chdir=terraform/live/prod output -raw "$1"; }
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## prod is up
+
+          **Site:** $(out url) - certificate issued on first request (~1 min)
+
+          **Shell (break-glass):** $(out bastion)
+
+          **Logs:** Portal -> Log Analytics \`log-startup\` -> \`Syslog | where Facility == "local0"\`
+
+          Destroy when done: Actions -> Infrastructure -> destroy (or nightly at 08:00 UTC)
+          EOF
+
+  nightly-destroy:
+    name: Nightly destroy
+    if: github.event_name == 'schedule' && vars.AZURE_CLIENT_ID != '' && vars.NIGHTLY_DESTROY != 'false'
+    runs-on: ubuntu-latest
+    environment: nightly # NO approval - federated credential for this environment ONLY
+    permissions:
+      contents: read
+      id-token: write # OIDC -> Azure
+    steps:
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check if environment is up
+        id: check
+        run: |
+          if [ "$(az resource list -g rg-startup-prod --query 'length(@)' -o tsv)" != 0 ]; then
+            echo "up=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prod is down - nothing to destroy"
+          fi
+
+      - name: Checkout
+        if: steps.check.outputs.up == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Terraform
+        if: steps.check.outputs.up == 'true'
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform destroy
+        if: steps.check.outputs.up == 'true'
+        run: scripts/infrastructure.sh destroy

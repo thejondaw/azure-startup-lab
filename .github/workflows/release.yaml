@@ -1,0 +1,108 @@
+# Release: release/hotfix merged into main -> promote rc images, tag, GitHub Release, deploy, back-merge PR
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch: # Retry failed release
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Tag & GitHub Release
+      pull-requests: write # Back-merge PR
+      actions: write # Start Deploy & CI for back-merge PR
+      packages: write # Tag images in GHCR
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION '$version' is not SemVer"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "::notice::Release v$version already exists"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+          # 2nd parent of merge commit = release candidate
+          echo "rc_sha=$(git rev-parse --short=7 HEAD^2 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GHCR
+        if: steps.version.outputs.exists != 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # Extra tag on SAME manifest - digest & attestations stay valid
+      - name: Promote images (GHCR)
+        if: steps.version.outputs.exists != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          RC_SHA: ${{ steps.version.outputs.rc_sha }}
+        run: |
+          [ -n "$RC_SHA" ] || { echo "::error::HEAD is not a merge commit - merge release PR with 'Create a merge commit'"; exit 1; }
+          for app in api web; do
+            repo="ghcr.io/${GITHUB_REPOSITORY,,}/$app"
+            docker buildx imagetools create --tag "$repo:$VERSION" "$repo:$VERSION-rc.$RC_SHA"
+            echo "Promoted $repo:$VERSION-rc.$RC_SHA -> $repo:$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Create GitHub Release
+        if: steps.version.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes --latest
+          echo "### 🚀 Released [v$VERSION]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION)" >> "$GITHUB_STEP_SUMMARY"
+
+      # Waits for approval in Environment "prod". VM down = skipped
+      - name: Deploy
+        if: steps.version.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gh workflow run deploy.yaml --ref main -f tag="$VERSION"
+
+      - name: Back-merge into develop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git fetch origin develop
+          if [ "$(git rev-list --count origin/develop..HEAD)" -eq 0 ]; then
+            echo "develop already contains main"
+            exit 0
+          fi
+          if [ -n "$(gh pr list --base develop --head main --state open --json number --jq '.[].number')" ]; then
+            echo "Back-merge PR already open"
+            exit 0
+          fi
+          gh pr create --base develop --head main \
+            --title "chore(release): back-merge v$VERSION into develop" \
+            --label maintenance \
+            --body "Brings release \`v$VERSION\` (version bump, release & hotfix fixes) back into \`develop\`.
+
+          ⚠️ Merge with **Create a merge commit** (not squash) - otherwise next release PR will conflict."
+          # PRs by GITHUB_TOKEN trigger NO workflows - start CI manually
+          gh workflow run ci.yaml --ref main

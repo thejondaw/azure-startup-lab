@@ -1,0 +1,31 @@
+# Local overlay: PostgreSQL in container, images built from apps/. Also CI E2E
+# Usage: make up | e2e | down (env: local.env)
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      POSTGRES_DB: startupdb
+    secrets: [db_password]
+    ports:
+      - "5432:5432" # Integration tests
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "app", "-d", "startupdb"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build: ../apps/api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      interval: 2s
+
+  web:
+    build: ../apps/web
+    healthcheck:
+      interval: 2s

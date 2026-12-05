@@ -1,0 +1,33 @@
+# Checkov skips - EVERY one with reason (ADR-0007, ADR-0008). New finding: fix or add reason here
+
+framework:
+  - terraform
+  - dockerfile
+  - github_actions
+directory:
+  - .
+download-external-modules: false
+compact: true
+quiet: true
+
+skip-path:
+  - apps/.*/node_modules
+
+skip-check:
+  # Cost (ADR-0007)
+  - CKV_AZURE_136  # PostgreSQL geo-redundant backup - doubles backup storage, single-region startup
+  - CKV2_AZURE_32  # Key Vault private endpoint - ~$7/month; firewall + subnet service endpoint instead
+  - CKV2_AZURE_57  # PostgreSQL private endpoint - VNet integration (delegated subnet) is private already
+
+  # Ephemeral - destroyed nightly (ADR-0007)
+  - CKV_AZURE_110  # Key Vault purge protection - would block re-create; new vault name every apply
+  - CKV_AZURE_42   # Key Vault recoverable - soft delete 7 days IS on; check wants purge protection too
+
+  # By design
+  - CKV_AZURE_41   # Secret expiration - expiry silently breaks app; rotation via db_password_version (ADR-0005)
+  - CKV_AZURE_50   # VM extensions - Azure Monitor Agent & run-command ARE the design (ADR-0006)
+  - CKV_AZURE_119  # NIC public IP - single VM serves 443; NO load balancer / App Gateway (ADR-0004)
+  - CKV_AZURE_20   # Security contact phone - email only, personal lab
+  - CKV_AZURE_131  # Security contact email - false positive, set from variable (count)
+  - CKV_DOCKER_2   # Dockerfile HEALTHCHECK - defined in deploy/compose.yaml next to dependencies
+  - CKV_GHA_7      # workflow_dispatch inputs - SLSA build rule; Infrastructure & Deploy are NOT builds

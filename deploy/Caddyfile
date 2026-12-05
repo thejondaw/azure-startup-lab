@@ -1,0 +1,29 @@
+# HTTPS reverse proxy. Public site: Let's Encrypt / ZeroSSL. localhost: internal CA
+{
+	auto_https disable_redirects # NO :80 - NSG opens 443 ONLY
+	skip_install_trust
+	servers {
+		protocols h1 h2 # TCP ONLY - NO HTTP/3 over UDP
+	}
+}
+
+{$SITE_ADDRESS} {
+	encode gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+		-X-Powered-By
+	}
+
+	reverse_proxy web:4000
+
+	log {
+		output stdout
+		format json
+	}
+}

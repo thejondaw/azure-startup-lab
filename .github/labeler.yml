@@ -1,0 +1,24 @@
+# Area labels by changed paths
+api:
+  - changed-files:
+      - any-glob-to-any-file: apps/api/**
+
+web:
+  - changed-files:
+      - any-glob-to-any-file: apps/web/**
+
+infrastructure:
+  - changed-files:
+      - any-glob-to-any-file: [terraform/**, .tflint.hcl]
+
+runtime:
+  - changed-files:
+      - any-glob-to-any-file: [deploy/**, terraform/modules/vm/files/**]
+
+ci:
+  - changed-files:
+      - any-glob-to-any-file: [.github/**, Makefile, scripts/**]
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ["**/*.md", docs/**]

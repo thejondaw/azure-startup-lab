@@ -1,0 +1,233 @@
+# CI - ONLY entrypoint for checks. Runs pipelines whose paths changed
+# "CI OK" is the ONLY required check - path-filtered required checks hang forever
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop, main, "release/**", "hotfix/**"]
+  workflow_dispatch: # Runs everything (used by release workflow for back-merge PR)
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      web: ${{ steps.filter.outputs.web }}
+      stack: ${{ steps.filter.outputs.stack }}
+      terraform: ${{ steps.filter.outputs.terraform }}
+      iac: ${{ steps.filter.outputs.iac }}
+      dockerfile: ${{ steps.filter.outputs.dockerfile }}
+      workflows: ${{ steps.filter.outputs.workflows }}
+      sast: ${{ steps.filter.outputs.sast }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Filter paths
+        id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # ALL: manual run, release/hotfix (all images), new branch
+          if [[ "$EVENT" == "workflow_dispatch" || "$BRANCH" == release/* || "$BRANCH" == hotfix/* \
+                || -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BASE_SHA" 2>/dev/null; then
+            echo "Running all pipelines"
+            for key in api web stack terraform iac dockerfile workflows sast; do echo "$key=true" >> "$GITHUB_OUTPUT"; done
+            exit 0
+          fi
+
+          changed=$(git diff --name-only "$BASE_SHA" HEAD)
+          echo "::group::Changed files"; echo "$changed"; echo "::endgroup::"
+
+          match() { grep -qE "$1" <<< "$changed" && echo true || echo false; }
+          {
+            echo "api=$(match '^apps/api/|^\.github/workflows/(ci|_app)\.yaml$')"
+            echo "web=$(match '^apps/web/|^\.github/workflows/(ci|_app)\.yaml$')"
+            echo "stack=$(match '^deploy/|^Makefile$|^\.github/workflows/ci\.yaml$')"
+            echo "terraform=$(match '^terraform/|^\.tflint\.hcl$|^\.github/workflows/(ci|_terraform)\.yaml$')"
+            # Scanners ONLY for changed scope. Secret scans ALWAYS run
+            echo "iac=$(match '^terraform/|^deploy/|^apps/[^/]+/Dockerfile$|^\.checkov\.yaml$|^\.trivyignore\.yaml$|^\.github/workflows/(ci|_security)\.yaml$')"
+            echo "dockerfile=$(match '^apps/[^/]+/Dockerfile$|^\.hadolint\.yaml$|^\.github/workflows/(ci|_security)\.yaml$')"
+            echo "workflows=$(match '^\.github/workflows/|^\.github/actions/|^scripts/|^deploy/.*\.sh$|^terraform/modules/vm/files/')"
+            echo "sast=$(match '^apps/[^/]+/src/|^\.github/workflows/(ci|_security)\.yaml$')"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  api:
+    name: API
+    needs: changes
+    if: needs.changes.outputs.api == 'true'
+    uses: ./.github/workflows/_app.yaml
+    permissions:
+      contents: read
+      id-token: write # Sigstore (attestations)
+      packages: write # Push to GHCR
+      attestations: write # Build provenance & SBOM
+      security-events: write # SARIF -> code scanning
+    with:
+      app: api
+      port: 3000
+      strict: false # Report, NOT block (ADR-0002)
+
+  web:
+    name: Web
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    uses: ./.github/workflows/_app.yaml
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+      attestations: write
+      security-events: write
+    with:
+      app: web
+      port: 4000
+      strict: false # Report, NOT block (ADR-0002)
+
+  terraform:
+    name: Terraform
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
+    uses: ./.github/workflows/_terraform.yaml
+
+  security:
+    name: Security
+    needs: changes
+    uses: ./.github/workflows/_security.yaml
+    permissions:
+      contents: read
+      security-events: write # SARIF -> Security -> Code scanning
+    with:
+      iac: ${{ needs.changes.outputs.iac == 'true' }}
+      dockerfile: ${{ needs.changes.outputs.dockerfile == 'true' }}
+      workflows: ${{ needs.changes.outputs.workflows == 'true' }}
+      sast: ${{ needs.changes.outputs.sast == 'true' }}
+
+  # PRODUCTION stack (deploy/compose.yaml) + local PostgreSQL: Caddy HTTPS -> web -> api -> database
+  e2e:
+    name: E2E
+    needs: [changes, api, web]
+    if: >-
+      always() && !cancelled()
+      && (needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.stack == 'true')
+      && !contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start environment
+        run: make up
+
+      - name: Page through HTTPS shows time from database
+        run: make e2e
+
+      - name: Security headers
+        run: |
+          headers=$(curl -sSk -D - -o /dev/null https://localhost:8443/)
+          echo "$headers"
+          for header in strict-transport-security x-content-type-options x-frame-options; do
+            grep -qi "^$header:" <<< "$headers" || { echo "::error::Missing $header"; exit 1; }
+          done
+
+      # Report ONLY - findings belong to apps (ADR-0002)
+      - name: DAST - OWASP ZAP baseline
+        continue-on-error: true
+        run: |
+          mkdir -p zap && chmod 777 zap
+          docker run --rm --network startup_edge -v "$PWD/zap:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+            zap-baseline.py -t http://web:4000 -r zap-report.html -J zap-report.json -I
+          {
+            echo "### DAST - OWASP ZAP baseline"
+            echo "| Risk | Alert | Instances |"
+            echo "| --- | --- | --- |"
+            jq -r '.site[].alerts[] | "| \(.riskdesc | split(" ")[0]) | \(.name) | \(.count) |"' zap/zap-report.json | sort -t'|' -k2,2 -r
+            echo
+            echo "Full report: artifact **zap-report**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload ZAP report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zap-report
+          path: zap/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Logs
+        if: always()
+        run: make logs
+
+      - name: Stop environment
+        if: always()
+        run: make down
+
+  # Optional - ONLY with SONAR_TOKEN secret
+  sonar:
+    name: SonarQube Cloud
+    needs: [api, web]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - name: Skipped
+        if: env.SONAR_TOKEN == ''
+        run: echo "::notice title=SonarQube::Secret SONAR_TOKEN is not set - analysis skipped"
+
+      - name: Checkout
+        if: env.SONAR_TOKEN != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Blame information for new code detection
+          persist-credentials: false
+
+      - name: Download coverage - api
+        if: env.SONAR_TOKEN != '' && needs.api.result != 'skipped'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reports-api
+          path: apps/api
+
+      - name: Download coverage - web
+        if: env.SONAR_TOKEN != '' && needs.web.result != 'skipped'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reports-web
+          path: apps/web
+
+      - name: Scan
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+
+  ci-ok:
+    name: CI OK
+    if: always()
+    needs: [changes, api, web, terraform, security, e2e, sonar]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          # skipped = nothing changed, OK
+          ! echo "$RESULTS" | jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' > /dev/null

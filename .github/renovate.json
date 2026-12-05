@@ -1,0 +1,58 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    "docker:pinDigests",
+    ":semanticCommits",
+    ":semanticCommitScopeDisabled"
+  ],
+  "baseBranchPatterns": ["develop"],
+  "timezone": "UTC",
+  "schedule": ["before 6am on monday"],
+  "labels": ["dependencies"],
+  "prConcurrentLimit": 10,
+  "dependencyDashboard": true,
+  "packageRules": [
+    {
+      "description": "Applications are kept as delivered - npm dependencies are not updated",
+      "matchManagers": ["npm"],
+      "enabled": false
+    },
+    {
+      "description": "Node.js base image - stay on LTS line used by applications",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["node"],
+      "allowedVersions": "/^22-/"
+    },
+    {
+      "description": "GitHub Actions - one PR for minor & patch updates",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "description": "Terraform providers - one PR for minor & patch updates",
+      "matchManagers": ["terraform"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Terraform providers"
+    },
+    {
+      "description": "Lock files of all root modules are updated together",
+      "matchManagers": ["terraform"],
+      "matchFileNames": ["terraform/live/**"],
+      "rangeStrategy": "update-lockfile"
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "Versions with '# renovate:' comment (workflows, .tflint.hcl)",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/.+\\.ya?ml$/", "/^\\.tflint\\.hcl$/", "/^terraform/.+\\.tf$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)( registryUrl=(?<registryUrl>\\S+))?\\s+[A-Za-z_]+\\s*[:=]\\s*(optional\\(string,\\s*)?\"?v?(?<currentValue>[^\"\\s)]+)\"?"
+      ],
+      "extractVersionTemplate": "^v?(?<version>.*)$"
+    }
+  ]
+}

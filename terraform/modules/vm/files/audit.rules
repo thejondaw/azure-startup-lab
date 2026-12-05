@@ -1,0 +1,14 @@
+# Who changed identity, privileges, SSH, Docker, deployed stack
+-w /etc/passwd -p wa -k identity
+-w /etc/group -p wa -k identity
+-w /etc/shadow -p wa -k identity
+-w /etc/sudoers -p wa -k privilege
+-w /etc/sudoers.d/ -p wa -k privilege
+-w /etc/ssh/sshd_config -p wa -k sshd
+-w /etc/ssh/sshd_config.d/ -p wa -k sshd
+-w /etc/docker/ -p wa -k docker
+-w /usr/bin/docker -p x -k docker
+-w /opt/startup/ -p wa -k deploy
+-w /usr/local/sbin/app-secrets -p x -k secrets
+# Commands run as root by a logged-in human (Bastion)
+-a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=unset -k root-commands
