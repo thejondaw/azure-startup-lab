@@ -1,5 +1,8 @@
 provider "azurerm" {
   features {
+    application_insights {
+      disable_generated_rule = true # NO Smart Detection rules outside Terraform - block RG deletion
+    }
     key_vault {
       purge_soft_delete_on_destroy = false # CI has NO subscription-wide purge right; new name every apply
     }
