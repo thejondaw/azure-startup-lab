@@ -4,7 +4,7 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/thejondaw/azure-startup-lab/badge)](https://scorecard.dev/viewer/?uri=github.com/thejondaw/azure-startup-lab)
 [![Release](https://img.shields.io/github/v/release/thejondaw/azure-startup-lab?sort=semver)](https://github.com/thejondaw/azure-startup-lab/releases)
 
-Three-tier Node.js app for a "garage" startup on Azure: one Linux VM with Docker Compose, the rest is from Azure itself (PostgreSQL, Key Vault, Entra ID, Monitor, Policy). ~$0-3/month on free tier.
+Three-tier Node.js app for a "garage" startup on Azure: one Linux VM with Docker Compose, the rest is from Azure itself (PostgreSQL, Key Vault, Entra ID, Monitor, Policy). ~$5-15/month as a lab (created on demand, destroyed nightly), ~$80 if left running 24/7.
 Security first: inbound 443 ONLY, NO SSH from the internet, NO static credentials, secrets ONLY in Key Vault.
 Apps are intentionally bad ([ADR-0002](docs/adr/0002-applications-kept-as-delivered.md)) - platform reports problems, NEVER fixes them.
 
@@ -33,9 +33,9 @@ make up && make e2e
 
 ### Azure
 
-~$0-3/month first 12 months (free tier), $0 destroyed.
+~$0.11/hour running, ~$0 destroyed. Budget alert at $30/month.
 
-1. Azure account with subscription (free account works). Install `az`, `terraform`, `gh`, `jq`.
+1. Azure Pay-As-You-Go subscription (free account works after upgrade). Install `az`, `terraform`, `gh`, `jq`.
 
    Ubuntu / Debian:
 

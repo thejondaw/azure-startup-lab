@@ -4,7 +4,7 @@ variable "subscription_id" {
 }
 
 variable "location" {
-  description = "Region for ALL resources (Bastion Developer & free tier available)"
+  description = "Region for ALL resources (Bastion Developer available)"
   type        = string
 }
 
@@ -40,7 +40,7 @@ variable "monthly_budget" {
 variable "allowed_vm_sizes" {
   description = "Policy: VM sizes allowed in prod - cost guard"
   type        = list(string)
-  default     = ["Standard_B1s", "Standard_B2ats_v2", "Standard_B2pts_v2", "Standard_B1ms"]
+  default     = ["Standard_D2als_v7", "Standard_D2als_v6", "Standard_D2ls_v6"]
 }
 
 variable "compliance_initiative" {

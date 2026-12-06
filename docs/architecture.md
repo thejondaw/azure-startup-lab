@@ -74,7 +74,7 @@ Alerts -> email: site down (availability test), VM down / CPU / memory, DB down 
 
 ## Cost
 
-~$0-3/month first 12 months, ~$25 after if left running. Destroyed nightly ([ADR-0007](adr/0007-cost.md)).
+~$0.11/hour running, ~$80/month if left running 24/7. Destroyed nightly ([ADR-0007](adr/0007-cost.md)).
 
 ## Azure setup
 

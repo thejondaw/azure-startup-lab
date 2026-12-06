@@ -24,7 +24,7 @@ variable "private_dns_zone_id" {
 }
 
 variable "sku_name" {
-  description = "Compute. B_Standard_B1ms = free tier 12 months"
+  description = "Compute. Burstable B1ms - 1 vCPU, 2 GB"
   type        = string
   default     = "B_Standard_B1ms"
 }

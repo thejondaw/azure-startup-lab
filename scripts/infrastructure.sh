@@ -31,27 +31,43 @@ esac
 runner_ip=$(curl -sSf --retry 3 https://api.ipify.org)
 export TF_VAR_runner_ip="$runner_ip"
 
+# On exit - ALSO when vault created by this run or run failed
+close_vault() {
+  local name
+  name=$(az keyvault list -g "$resource_group" --query '[0].name' -o tsv 2> /dev/null || true)
+  [[ -n "$name" ]] || return 0
+  az keyvault network-rule remove -n "$name" --ip-address "$runner_ip/32" -o none 2> /dev/null || true
+  echo "Key Vault $name closed for $runner_ip"
+}
+trap close_vault EXIT
+
 if [[ -n "$vault" ]]; then
-  close_vault() {
-    az keyvault network-rule remove -n "$vault" --ip-address "$runner_ip/32" -o none 2> /dev/null || true
-    echo "Key Vault closed for $runner_ip"
-  }
-  trap close_vault EXIT
   az keyvault network-rule add -n "$vault" --ip-address "$runner_ip/32" -o none
   echo "Key Vault $vault open for $runner_ip - waiting for firewall"
   sleep 30
 fi
 
+# Existing VM keeps its size - NO resize. New VM: first size Azure has capacity & quota for
+current_size=$(az vm show -g "$resource_group" -n "$vm" --query hardwareProfile.vmSize -o tsv 2> /dev/null || true)
+read -r -a sizes <<< "${current_size:-${VM_SIZES:-Standard_D2als_v7 Standard_D2als_v6 Standard_D2ls_v6}}"
+
 terraform -chdir="$dir" init -input=false -backend-config="storage_account_name=$TF_STATE_STORAGE_ACCOUNT"
 case "$action" in
-  plan)    terraform -chdir="$dir" plan -lock=false ;;
-  apply)   terraform -chdir="$dir" apply -auto-approve ;;
-  destroy) terraform -chdir="$dir" destroy -auto-approve ;;
+  plan)    terraform -chdir="$dir" plan -lock=false -var "vm_size=${sizes[0]}" ;;
+  destroy) terraform -chdir="$dir" destroy -auto-approve -var "vm_size=${sizes[0]}" ;;
+  apply)
+    log=$(mktemp)
+    for size in "${sizes[@]}"; do
+      echo "::group::apply - VM $size"
+      if terraform -chdir="$dir" apply -auto-approve -var "vm_size=$size" 2>&1 | tee "$log"; then
+        echo "::endgroup::"
+        echo "VM size: $size" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+        exit 0
+      fi
+      echo "::endgroup::"
+      grep -qE 'SkuNotAvailable|exceeding approved .* quota|QuotaExceeded' "$log" || exit 1
+      echo "::warning::$size - no capacity or quota in region, next size"
+    done
+    echo "::error::No size available: ${sizes[*]} - set VM_SIZES or change region"
+    exit 1 ;;
 esac
-
-# Created by THIS run - close too
-if [[ "$action" == apply && -z "$vault" ]]; then
-  vault=$(terraform -chdir="$dir" output -raw key_vault_name)
-  az keyvault network-rule remove -n "$vault" --ip-address "$runner_ip/32" -o none
-  echo "Key Vault $vault closed for $runner_ip"
-fi

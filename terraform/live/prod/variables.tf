@@ -32,9 +32,9 @@ variable "db_password_version" {
 }
 
 variable "vm_size" {
-  description = "VM size (policy allows B-series ONLY)"
+  description = "VM size (policy: global allowed_vm_sizes). CI passes it - scripts/infrastructure.sh"
   type        = string
-  default     = "Standard_B2ats_v2"
+  default     = "Standard_D2als_v7"
 }
 
 variable "bastion_enabled" {

@@ -13,7 +13,7 @@ variables {
   log_analytics_workspace_id = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/log"
 }
 
-# Test - Private, free tier, password NOT in state
+# Test - Private, smallest size, password NOT in state
 run "defaults" {
   command = plan
 
@@ -24,7 +24,7 @@ run "defaults" {
 
   assert {
     condition     = azurerm_postgresql_flexible_server.main.sku_name == "B_Standard_B1ms" && azurerm_postgresql_flexible_server.main.storage_mb == 32768
-    error_message = "Defaults must stay in free tier (B1ms, 32 GB)."
+    error_message = "Defaults must stay smallest (B1ms, 32 GB)."
   }
 
   assert {

@@ -193,7 +193,7 @@ resource "azurerm_resource_group_policy_assignment" "allowed_vm_sizes" {
   parameters           = jsonencode({ listOfAllowedSKUs = { value = var.allowed_vm_sizes } })
 
   non_compliance_message {
-    content = "VM size not allowed - free tier B-series only."
+    content = "VM size not allowed - 2 vCPU D-series ONLY (cost guard)."
   }
 }
 

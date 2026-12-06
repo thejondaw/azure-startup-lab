@@ -50,6 +50,7 @@ resource "azurerm_linux_virtual_machine" "main" {
   location                        = var.location
   resource_group_name             = var.resource_group_name
   size                            = var.size
+  disk_controller_type            = "NVMe" # D v6/v7 - NO SCSI
   network_interface_ids           = [azurerm_network_interface.main.id]
   admin_username                  = local.admin_username
   disable_password_authentication = true
@@ -91,7 +92,7 @@ resource "azurerm_linux_virtual_machine" "main" {
 
   os_disk {
     caching              = "ReadWrite"
-    storage_account_type = "Premium_LRS" # P6 64 GB = free tier
+    storage_account_type = "Premium_LRS" # P6 64 GB
     disk_size_gb         = 64
   }
 

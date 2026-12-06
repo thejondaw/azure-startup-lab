@@ -37,7 +37,7 @@ variables {
   log_analytics_workspace_id = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/log"
 }
 
-# Test - Hardened: keys only, trusted launch, platform patching, free tier disk
+# Test - Hardened: keys only, trusted launch, platform patching
 run "hardened" {
   command = plan
 
@@ -49,6 +49,11 @@ run "hardened" {
   assert {
     condition     = azurerm_linux_virtual_machine.main.secure_boot_enabled && azurerm_linux_virtual_machine.main.vtpm_enabled
     error_message = "Trusted launch (secure boot & vTPM) required."
+  }
+
+  assert {
+    condition     = azurerm_linux_virtual_machine.main.disk_controller_type == "NVMe"
+    error_message = "D v6/v7 sizes boot ONLY with NVMe controller."
   }
 
   assert {

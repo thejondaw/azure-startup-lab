@@ -6,7 +6,7 @@ resource "azurerm_postgresql_flexible_server" "main" {
   resource_group_name               = var.resource_group_name
   version                           = var.postgres_version
   sku_name                          = var.sku_name
-  storage_mb                        = 32768 # Free tier max
+  storage_mb                        = 32768 # Smallest - P4 disk
   storage_tier                      = "P4"
   auto_grow_enabled                 = false # Predictable bill
   backup_retention_days             = var.backup_retention_days

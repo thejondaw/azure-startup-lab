@@ -19,9 +19,9 @@ variable "subnet_id" {
 }
 
 variable "size" {
-  description = "VM size. B2ats_v2 / B1s = free tier 12 months"
+  description = "VM size. D v6/v7 = NVMe disk controller ONLY"
   type        = string
-  default     = "Standard_B2ats_v2"
+  default     = "Standard_D2als_v7"
 }
 
 variable "dns_label" {
