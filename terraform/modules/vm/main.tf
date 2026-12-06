@@ -71,6 +71,7 @@ resource "azurerm_linux_virtual_machine" "main" {
     db_host             = var.database.host
     db_name             = var.database.name
     db_user             = var.database.user
+    vm_setup            = file("${path.module}/files/vm-setup.sh")
     app_secrets         = file("${path.module}/files/app-secrets.sh")
     app_secrets_service = file("${path.module}/files/app-secrets.service")
     sshd_hardening      = file("${path.module}/files/sshd-hardening.conf")

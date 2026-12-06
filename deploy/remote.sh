@@ -4,6 +4,7 @@ set -euo pipefail
 : "${TAG:?}" "${IMAGE_PREFIX:?}" "${COMPOSE_B64:?}" "${CADDYFILE_B64:?}"
 
 cloud-init status --wait > /dev/null || true # First boot: Docker may still install
+command -v docker > /dev/null || /usr/local/sbin/vm-setup # Self-heal: first boot setup failed
 
 install -d -m 0750 /opt/startup
 cd /opt/startup

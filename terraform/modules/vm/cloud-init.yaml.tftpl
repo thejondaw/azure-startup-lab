@@ -1,13 +1,6 @@
 #cloud-config
 # VM base: Docker, auditd, swap, secrets service. NO app here - scripts/deploy.sh puts it
-package_update: true
-package_upgrade: true
-packages:
-  - docker.io
-  - docker-compose-v2
-  - jq
-  - auditd
-  - audispd-plugins
+# Packages - vm-setup with retries, NOT cloud-init packages (one network timeout = no Docker). Updates - platform patching
 
 swap:
   filename: /swapfile
@@ -24,6 +17,10 @@ write_files:
       DBHOST=${db_host}
       DB=${db_name}
       DBUSER=${db_user}
+  - path: /usr/local/sbin/vm-setup
+    permissions: "0755"
+    content: |
+      ${indent(6, vm_setup)}
   - path: /usr/local/sbin/app-secrets
     permissions: "0755"
     content: |
@@ -34,7 +31,7 @@ write_files:
   - path: /etc/ssh/sshd_config.d/10-hardening.conf
     content: |
       ${indent(6, sshd_hardening)}
-  # Deferred - after packages, NOT overwritten by them
+  # Deferred - written before vm-setup, kept by dpkg --force-confold
   - path: /etc/docker/daemon.json
     defer: true
     content: |
@@ -49,9 +46,4 @@ write_files:
       ${indent(6, audit_syslog)}
 
 runcmd:
-  - systemctl daemon-reload
-  - systemctl enable --now app-secrets.service || true
-  - systemctl restart docker
-  - augenrules --load
-  - service auditd restart
-  - systemctl reload ssh
+  - /usr/local/sbin/vm-setup
