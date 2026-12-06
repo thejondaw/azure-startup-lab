@@ -4,7 +4,7 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/thejondaw/azure-startup-lab/badge)](https://scorecard.dev/viewer/?uri=github.com/thejondaw/azure-startup-lab)
 [![Release](https://img.shields.io/github/v/release/thejondaw/azure-startup-lab?sort=semver)](https://github.com/thejondaw/azure-startup-lab/releases)
 
-Three-tier Node.js app for a "garage" startup on Azure: one Linux VM with Docker Compose, the rest is from Azure itself (PostgreSQL, Key Vault, Entra ID, Monitor, Policy). ~$5-15/month as a lab (created on demand, destroyed nightly), ~$80 if left running 24/7.
+Three-tier Node.js app for a "garage" startup on Azure: one Linux VM with Docker Compose, the rest is from Azure itself (PostgreSQL, Key Vault, Entra ID, Monitor, Policy). NO Kubernetes - two containers don't need a cluster ([ADR-0004](docs/adr/0004-single-vm-with-docker-compose.md)). ~$5-15/month as a lab (created on demand, destroyed nightly), ~$80 if left running 24/7.
 Security first: inbound 443 ONLY, NO SSH from the internet, NO static credentials, secrets ONLY in Key Vault.
 Apps are intentionally bad ([ADR-0002](docs/adr/0002-applications-kept-as-delivered.md)) - platform reports problems, NEVER fixes them.
 
@@ -61,13 +61,33 @@ make up && make e2e
    make bootstrap ALERT_EMAIL=you@example.com    # Providers, state, CI identity, budget, policy, repo variables
    ```
 
-3. GitHub -> Actions -> **Infrastructure** -> Run workflow (branch `main`):
+3. GitHub -> Actions -> **Infrastructure** -> Run workflow (branch `main`), or from terminal:
+
+   ```shell
+   gh workflow run infrastructure.yaml --ref main -f action=apply
+   ```
 
    | Action | Then | Result |
    | --- | --- | --- |
-   | `apply` | Review deployments -> Approve | ~15 min. Deploys `VERSION`, summary shows site URL |
-   | `stop` / `start` | Approve | VM deallocated & PostgreSQL stopped - data kept |
-   | `destroy` | Approve | Also nightly at 08:00 UTC |
+   | `apply` | Review deployments -> Approve | ~15 min. Creates everything & deploys `VERSION` |
+   | `stop` / `start` | Approve | VM deallocated & PostgreSQL stopped - data kept, ~$0.02/hour (disks & IP) |
+   | `destroy` | Approve | Everything in `rg-startup-prod` deleted, $0. Also nightly at 08:00 UTC |
+
+4. Open the site. URL is NEW after every `apply`:
+
+   - GitHub: Actions -> last **Infrastructure** run -> **Summary**
+   - Terminal: `az vm show -d -g rg-startup-prod -n vm-startup-prod --query fqdns -o tsv`
+
+### When Azure says no
+
+| Error | Why | Fix |
+| --- | --- | --- |
+| `SkuNotAvailable`, `exceeding approved ... quota` | Size has no capacity or 0 quota on this subscription | `apply` tries next size by itself. All failed - `az vm list-usage -l <region> -o table`, pick a family with quota, add size to `VM_SIZES` in [scripts/infrastructure.sh](scripts/infrastructure.sh) & `allowed_vm_sizes` in global, `make bootstrap` |
+| `LocationNotAvailableForResourceType` (Application Insights) | Service not in this region | `monitoring_location` in both `terraform/live/*/terraform.tfvars` |
+| Bastion fails | Bastion Developer exists in some regions only | `bastion_enabled = false` in `terraform/live/prod/terraform.tfvars` - deploy doesn't need it |
+| Deploy: `docker: command not found` | First boot setup failed | Run **Deploy** again - it repairs the VM |
+
+Region - ONE line in `terraform/live/global/terraform.tfvars`. Change it: `destroy`, edit, `make bootstrap`, `apply`.
 
 ## Commands
 
@@ -87,7 +107,7 @@ make up && make e2e
 | What | URL |
 | --- | --- |
 | Site (local) | https://localhost:8443 - self-signed |
-| Site (Azure) | `https://startup-<id>.<region>.cloudapp.azure.com` - workflow summary |
+| Site (Azure) | `https://startup-<id>.<region>.cloudapp.azure.com` - Infrastructure run summary |
 | Logs | Portal -> Log Analytics `log-startup` |
 | Security posture | Portal -> Defender for Cloud -> Secure score, Regulatory compliance |
 | Shell (break-glass) | Portal -> `vm-startup-prod` -> Connect -> Bastion |
@@ -113,7 +133,7 @@ docs/               Architecture, ADRs, diagrams
 | Terraform | Azure: VNet, VM, PostgreSQL, Key Vault, alerts, policy | Infrastructure workflow, `make bootstrap` |
 | Docker Compose | Runtime on VM, local stack, E2E | `scripts/deploy.sh`, make, CI |
 | Caddy | HTTPS (Let's Encrypt), security headers | `deploy/Caddyfile` |
-| az vm run-command | Deploy WITHOUT SSH | Deploy, Infrastructure workflows |
+| az vm run-command | Deploy WITHOUT SSH - push from CI, NOT pull (no Argo CD: no Kubernetes) | Deploy, Infrastructure workflows |
 | Key Vault + managed identity | DB password -> VM tmpfs | `app-secrets.service` |
 | Managed identity + OIDC | GitHub -> Azure, NO client secret | `azure/login`, `ARM_USE_OIDC` |
 | Azure Monitor + Log Analytics | Syslog, audit, metrics, alerts -> email | Terraform |

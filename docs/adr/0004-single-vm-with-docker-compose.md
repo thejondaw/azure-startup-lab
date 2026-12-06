@@ -29,5 +29,5 @@ Options on Azure:
 
 - One small VM to pay for, one place to look when something breaks
 - Single point of failure: VM restart = minutes of downtime. Accepted until there are users
-- Path to grow: same images -> Container Apps or AKS; Compose file documents the contract (env, health checks, secrets)
+- Path to grow: same images -> Container Apps or AKS (+ Argo CD for GitOps); Compose file documents the contract (env, health checks, secrets)
 - 4 GB RAM: memory limits per container, swap as burst buffer; `vm-memory` alert

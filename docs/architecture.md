@@ -7,6 +7,7 @@ User -> NSG (443 ONLY) -> Caddy (HTTPS) -> web -> api -> PostgreSQL (private)
 | Edge | Caddy 2, :443 | Let's Encrypt via TLS-ALPN, HSTS & security headers, NO :80 |
 | Frontend | `web` (Express + Jade), :4000 | Calls `API_HOST/api/status` on every request |
 | Backend | `api` (Express), :3000 | `GET /api/status` - time from database |
+| Host | Ubuntu 24.04 VM `Standard_D2als_v7` (2 vCPU, 4 GB) | Docker Compose, public IP + free DNS name |
 | Database | PostgreSQL 17 Flexible Server | B1ms, 32 GB, private VNet access, TLS 1.2+, password from Key Vault |
 
 ## Terraform
@@ -28,7 +29,7 @@ Modules in `terraform/modules/`, roots in `terraform/live/`. State in Azure Stor
 
 ## VM
 
-cloud-init ([template](../terraform/modules/vm/cloud-init.yaml.tftpl)) installs Docker, auditd, swap and config. NO app on first boot - deploy puts it.
+cloud-init ([template](../terraform/modules/vm/cloud-init.yaml.tftpl)) writes config & runs [vm-setup](../terraform/modules/vm/files/vm-setup.sh): Docker, auditd, swap - apt retried until mirror answers. NO app on first boot - deploy puts it. Deploy re-runs vm-setup if Docker is missing.
 
 | Piece | What |
 | --- | --- |
@@ -44,6 +45,8 @@ cloud-init ([template](../terraform/modules/vm/cloud-init.yaml.tftpl)) installs 
 ```
 GitHub Actions --OIDC--> Azure --run-command--> VM: app-secrets -> docker compose pull & up --wait
 ```
+
+Push model: CI decides WHEN & WHAT, approval in environment `prod`. GitOps pull (Argo CD) needs Kubernetes - see path to grow in [ADR-0004](adr/0004-single-vm-with-docker-compose.md).
 
 [scripts/deploy.sh](../scripts/deploy.sh) sends [deploy/remote.sh](../deploy/remote.sh) with tag, compose file & Caddyfile. `up --wait` = health checks pass or deploy fails. Rollback = deploy older tag.
 
